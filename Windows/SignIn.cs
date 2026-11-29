@@ -14,9 +14,11 @@ namespace OpenWarp {
         readonly string profile = Path.Combine(Path.GetTempPath(), "OpenWARP-WiFi-" + Guid.NewGuid().ToString("N"));
         readonly Timer lifetime = new Timer { Interval = 600000 };
         Process relay;
+        readonly string loginUrl;
 
-        internal SignIn(NetworkInterface wifi) {
+        internal SignIn(NetworkInterface wifi, string loginUrl) {
             this.wifi = wifi;
+            this.loginUrl = loginUrl;
             Text = "OpenWARP | Wi-Fi sign-in"; Width = 880; Height = 660;
             view.Dock = DockStyle.Fill; Controls.Add(view);
             lifetime.Tick += delegate { Close(); }; lifetime.Start();
@@ -35,7 +37,9 @@ namespace OpenWarp {
             var options = new CoreWebView2EnvironmentOptions("--proxy-server=" + proxy.Authority + " --proxy-bypass-list=<-loopback> --disable-quic --force-webrtc-ip-handling-policy=disable_non_proxied_udp");
             var environment = await CoreWebView2Environment.CreateAsync(null, profile, options);
             if (IsDisposed) return;
-            await view.EnsureCoreWebView2Async(environment);
+            var settings = environment.CreateCoreWebView2ControllerOptions();
+            settings.IsInPrivateModeEnabled = true;
+            await view.EnsureCoreWebView2Async(environment, settings);
             if (IsDisposed) return;
             var browser = view.CoreWebView2;
             browser.Settings.AreDevToolsEnabled = false;
@@ -52,7 +56,7 @@ namespace OpenWarp {
             browser.LaunchingExternalUriScheme += (sender, e) => { e.Cancel = true; };
             browser.DownloadStarting += (sender, e) => { e.Cancel = true; };
             browser.PermissionRequested += (sender, e) => { e.State = CoreWebView2PermissionState.Deny; };
-            browser.Navigate("http://www.msftconnecttest.com/connecttest.txt");
+            browser.Navigate(WebUrl(loginUrl) ? loginUrl : "http://www.msftconnecttest.com/connecttest.txt");
         }
 
         static bool WebUrl(string value) {
@@ -75,4 +79,3 @@ namespace OpenWarp {
         }
     }
 }
-

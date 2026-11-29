@@ -53,6 +53,11 @@ impl Policy {
         Ok(())
     }
 
+    pub fn uninstall() -> Result<()> {
+        Self::apply(3, 0, None)?;
+        Ok(())
+    }
+
     pub fn connected(luid: u64, id: &Identity) -> Result<Self> {
         Self::apply(2, luid, Some(id))
     }

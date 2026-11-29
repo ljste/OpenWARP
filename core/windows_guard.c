@@ -158,7 +158,7 @@ done:
     return error;
 }
 
-/* mode 0 disarms, 1 arms durable protection, 2 protects an active adapter. */
+/* Mode 0 disarms, 1 arms durable protection, 2 protects an adapter, 3 uninstalls. */
 DWORD openwarp_policy(int mode, UINT64 luid, UINT32 v4, FWP_BYTE_ARRAY16 *v6,
                       const wchar_t *helper, const wchar_t *portal, HANDLE *session) {
     HANDLE engine = NULL;
@@ -174,7 +174,10 @@ DWORD openwarp_policy(int mode, UINT64 luid, UINT32 v4, FWP_BYTE_ARRAY16 *v6,
         CHECK(objects(engine));
         CHECK(remove_persistent(engine));
     }
-    if (mode) {
+    if (mode == 3) {
+        CHECK(FwpmSubLayerDeleteByKey0(engine, &sublayer));
+        CHECK(FwpmProviderDeleteByKey0(engine, &provider));
+    } else if (mode) {
         CHECK(FwpmGetAppIdFromFileName0(helper, &helper_id));
         CHECK(FwpmGetAppIdFromFileName0(portal, &portal_id));
         CHECK(policy(engine, mode == 1, luid, v4, v6, helper_id, portal_id));

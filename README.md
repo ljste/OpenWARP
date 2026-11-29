@@ -12,7 +12,7 @@ On one M2 Pro Mac, the connected menu used about 19 MB and the helper used 3.3 M
 
 **Connect at login** starts the tray and requests a connection when you sign in. **Kill switch** is optional and initially off. While connected, the service uses Windows Filtering Platform to prevent ordinary apps from bypassing the Wintun adapter, including via LAN routes or a physical adapter's DNS. With the switch armed, persistent filters protect the PC during tunnel failures, service crashes, and service restart. **Disconnect** and **Quit and disconnect** release those filters and restore ordinary networking. Local interactive users can control the machine-wide tunnel.
 
-On Wi-Fi, OpenWARP checks for a sign-in page while a connection is requested. A captive response opens a temporary WebView2 window. Complete the hotspot's form there. The Wi-Fi relay binds its DNS and web sockets to that interface and authenticates the window's loopback proxy requests. The login window closes when the connectivity check succeeds. **Sign in to Wi-Fi...** opens it manually. Sign-in traffic goes directly to the hotspot and its login providers. The installed Edge WebView2 Runtime is required for the login window.
+On Wi-Fi, OpenWARP checks for a sign-in page while a connection is requested. OpenWARP checks the hotspot's HTTPS captive-portal API when DHCPv4 option 114 supplies one, then falls back to Microsoft's HTTP connectivity check. A captive response opens a private WebView2 window. Complete the hotspot's form there. The Wi-Fi relay binds its DNS and web sockets to that interface and authenticates the window's loopback proxy requests. The login window closes when the connectivity check succeeds. **Sign in to Wi-Fi...** opens it manually. Sign-in traffic goes directly to the hotspot and its login providers. The installed Edge WebView2 Runtime is required for the login window.
 
 The Rust service sleeps on Windows events between packets. The notification icon uses Windows Forms from the system .NET Framework. The browser runs only during Wi-Fi sign-in. Windows DPAPI protects the device identity under the service account.
 
@@ -36,7 +36,7 @@ Use an x64 Visual Studio Developer shell with the C++ build tools and Windows SD
 
 Choose **Settings > Connect at Login** from the shield menu to start OpenWARP and connect automatically when you log in. Choosing **Disconnect** or **Quit OpenWARP** in the menu releases the tunnel and allows ordinary networking. Installing the helper requires administrator approval. The helper accepts local connections from members of the Mac's admin group.
 
-## Public Wi-Fi sign-in
+## macOS public Wi-Fi sign-in
 
 With OpenWARP running and a connection requested, join the Wi-Fi network. If the hotspot requires sign-in, OpenWARP opens its login window automatically. Complete the form there. The window closes when the network grants access, and OpenWARP retries a failed tunnel connection. You can leave **Kill Switch** enabled throughout.
 
@@ -46,7 +46,7 @@ The sign-in window uses a temporary WebKit data store and a password-protected l
 
 OpenWARP supports intercepted HTTP sign-in pages and HTTPS captive-portal APIs advertised through DHCPv4 option 114. The window checks Apple’s captive-network test page when an advertised portal is unavailable. The proxy supports HTTP and HTTPS on ports 80, 443, 8000, 8080, 8443, 8843, and 8880. Portals requiring external apps, other ports, or interactive certificate exceptions may need a different sign-in method.
 
-## Kill switch
+## macOS kill switch
 
 **Settings > Kill Switch** is off on a fresh installation. Enable it while connected to arm it immediately, or while disconnected to arm it on the next connection. The setting applies to the whole Mac. Turning it on can interrupt existing connections because OpenWARP clears existing packet-filter states when arming.
 
@@ -76,7 +76,7 @@ The tunnel captures ordinary Internet routes and sets the default macOS resolver
 
 OpenWARP retries a lost connection while its helper is running. With the kill switch off, an app or helper exit returns the Mac to ordinary networking. This preview supports consumer UDP mode only. Enterprise Zero Trust enrollment, DNS-only modes, WARP+ account management, and TCP fallback are outside its scope. OpenWARP is an independent project and has no affiliation with Cloudflare.
 
-## Build from source
+## Build on macOS
 
 Install the Xcode Command Line Tools, a current stable Rust toolchain with Cargo, CMake, and Python 3. From the repository root, run
 
@@ -95,7 +95,7 @@ To check the current connection from the repository, run
 
 The check reads the active tunnel interface and DNS configuration, inspects IPv4 and IPv6 routes, queries Cloudflare over HTTPS on both address families, and exercises the macOS system resolver.
 
-## Uninstall
+## Uninstall on macOS
 
 Uncheck **Settings > Kill Switch** and **Settings > Connect at Login**, then quit OpenWARP. Remove the services and their installer receipt.
 

@@ -4,7 +4,6 @@ using System.Drawing;
 using System.IO;
 using System.Linq;
 using System.Net.NetworkInformation;
-using System.Reflection;
 using System.ServiceProcess;
 using System.Threading;
 using System.Threading.Tasks;
@@ -20,6 +19,7 @@ namespace OpenWarp {
         readonly ToolStripMenuItem status, connect, disconnect, kill, login, signin;
         readonly System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer();
         bool checking;
+        int networkChanged;
         string previous = "", lastNetwork = "";
         DateTime nextCheck = DateTime.MinValue;
         SignIn window;
@@ -41,7 +41,7 @@ namespace OpenWarp {
         }
 
         static bool Consent() {
-            if (Flag("Requested") || Registry.GetValue(@"HKEY_CURRENT_USER\Software\OpenWARP", "Accepted", null) != null) return true;
+            if (Registry.GetValue(@"HKEY_CURRENT_USER\Software\OpenWARP", "Accepted", null) != null) return true;
             var result = MessageBox.Show("OpenWARP registers this device with Cloudflare. Review the Cloudflare application terms at " + Terms +
                 "\n\nDo you agree and want to connect?", "Connect to Cloudflare WARP", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
             if (result != DialogResult.Yes) return false;
@@ -78,6 +78,7 @@ namespace OpenWarp {
             icon = new NotifyIcon { Icon = SystemIcons.Shield, Text = "OpenWARP", ContextMenuStrip = menu, Visible = true };
             icon.DoubleClick += delegate { MessageBox.Show(Convert.ToString(Setting("Status", "Disconnected")), "OpenWARP"); };
             menu.Opening += delegate { RefreshMenu(); };
+            NetworkChange.NetworkAddressChanged += AddressChanged;
             timer.Interval = 3000; timer.Tick += async delegate { await Tick(); }; timer.Start();
             if (atLogin && AtLogin && Consent()) Command(128);
             RefreshMenu();
@@ -85,6 +86,9 @@ namespace OpenWarp {
 
         void RefreshMenu() {
             string state = Convert.ToString(Setting("Status", "Disconnected"));
+            using (var service = new ServiceController("OpenWARP")) {
+                if (service.Status != ServiceControllerStatus.Running) state = "Service stopped";
+            }
             bool wanted = Flag("Requested");
             status.Text = state.Split(':')[0];
             status.ToolTipText = state;
@@ -109,6 +113,8 @@ namespace OpenWarp {
             return Process.Start(info);
         }
 
+        void AddressChanged(object sender, EventArgs e) { Interlocked.Exchange(ref networkChanged, 1); }
+
         async Task Tick() {
             if (checking) return;
             checking = true;
@@ -118,11 +124,11 @@ namespace OpenWarp {
                 if (!Flag("Requested") || wifi == null) { ClosePortal(); previous = ""; lastNetwork = ""; return; }
                 string state = Convert.ToString(Setting("Status", ""));
                 string network = wifi.Id + String.Join(",", wifi.GetIPProperties().GatewayAddresses.Select(g => g.Address.ToString()));
-                bool changed = network != lastNetwork;
+                bool changed = Interlocked.Exchange(ref networkChanged, 0) != 0 || network != lastNetwork;
                 bool dropped = previous == "Connected" && state != previous;
                 lastNetwork = network; previous = state;
                 if (!changed && !dropped && DateTime.UtcNow < nextCheck) return;
-                if (changed) ClosePortal();
+                if (changed) { ClosePortal(); loginUrl = null; dismissedUntil = DateTime.MinValue; }
                 nextCheck = DateTime.UtcNow.AddSeconds(window == null && state == "Connected" ? 90 : 10);
                 string result = await Task.Run(delegate {
                     using (var process = Relay(wifi, "check")) {
@@ -131,23 +137,28 @@ namespace OpenWarp {
                     }
                 });
                 if (!Flag("Requested") || Wireless() == null || Wireless().Id != wifi.Id) return;
-                if (result == "captive" && window == null && DateTime.UtcNow >= dismissedUntil) OpenPortal(wifi);
+                if (result == "captive" || result.StartsWith("captive ", StringComparison.Ordinal)) {
+                    loginUrl = result.Length > 8 ? result.Substring(8) : null;
+                    if (window == null && DateTime.UtcNow >= dismissedUntil) OpenPortal(wifi);
+                }
                 if (result == "online" && window != null) ClosePortal();
             } catch (Exception e) { signin.ToolTipText = e.Message; }
             finally { checking = false; }
         }
 
         DateTime dismissedUntil;
+        string loginUrl;
         void OpenPortal(NetworkInterface wifi) {
             if (wifi == null) return;
             if (window != null) { window.Activate(); return; }
-            window = new SignIn(wifi);
+            window = new SignIn(wifi, loginUrl);
             window.FormClosed += delegate { window = null; dismissedUntil = DateTime.UtcNow.AddMinutes(2); };
             window.Show();
         }
         void ClosePortal() { if (window != null) window.Close(); }
 
         protected override void ExitThreadCore() {
+            NetworkChange.NetworkAddressChanged -= AddressChanged;
             timer.Stop(); timer.Dispose(); ClosePortal(); icon.Visible = false; icon.Dispose(); base.ExitThreadCore();
         }
 

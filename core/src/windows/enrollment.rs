@@ -9,10 +9,10 @@ use boring::{
 use chrono::{SecondsFormat, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use std::{io, ptr, slice};
 use std::{
-    io::ErrorKind,
+    io::{self, ErrorKind},
     net::{IpAddr, SocketAddr},
+    ptr, slice,
     time::Duration,
 };
 use ureq::{
@@ -139,14 +139,25 @@ fn register(agent: &Agent) -> Result<Pending> {
     })
 }
 
-pub fn load() -> Result<Identity> {
-    let (store, _) =
-        RegKey::predef(HKEY_CURRENT_USER).create_subkey(r"Software\OpenWARP\Enrollment")?;
-    match store.get_raw_value("Identity") {
-        Ok(data) => return Ok(serde_json::from_slice(&protect(&data.bytes, false)?)?),
-        Err(e) if e.kind() == ErrorKind::NotFound => (),
-        Err(e) => return Err(e.into()),
+fn store() -> Result<RegKey> {
+    Ok(RegKey::predef(HKEY_CURRENT_USER)
+        .create_subkey(r"Software\OpenWARP\Enrollment")?
+        .0)
+}
+
+pub fn existing() -> Result<Option<Identity>> {
+    match store()?.get_raw_value("Identity") {
+        Ok(data) => Ok(Some(serde_json::from_slice(&protect(&data.bytes, false)?)?)),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e.into()),
     }
+}
+
+pub fn load() -> Result<Identity> {
+    if let Some(identity) = existing()? {
+        return Ok(identity);
+    }
+    let store = store()?;
     let agent: Agent = Agent::config_builder()
         .user_agent("WARP for Android")
         .max_redirects(0)
@@ -209,4 +220,3 @@ pub fn load() -> Result<Identity> {
     store.delete_value("Pending")?;
     Ok(identity)
 }
-

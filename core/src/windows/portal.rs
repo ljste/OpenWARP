@@ -23,7 +23,11 @@ fn probe(wifi: &Wifi) -> Result<bool> {
     )?;
     let mut data = Vec::new();
     remote.take(16384).read_to_end(&mut data)?;
-    let text = String::from_utf8_lossy(&data);
+    captive_response(&data)
+}
+
+fn captive_response(data: &[u8]) -> Result<bool> {
+    let text = String::from_utf8_lossy(data);
     let (head, body) = text
         .split_once("\r\n\r\n")
         .context("Incomplete Wi-Fi probe")?;
@@ -34,7 +38,11 @@ fn probe(wifi: &Wifi) -> Result<bool> {
         && body.trim() == "Microsoft Connect Test"))
 }
 
-fn relay(client: TcpStream, wifi: &Wifi, auth: &str) -> Result<()> {
+fn relay(
+    client: TcpStream,
+    auth: &str,
+    connect: impl FnOnce(&str, u16) -> Result<TcpStream>,
+) -> Result<()> {
     client.set_read_timeout(Some(Duration::from_secs(8)))?;
     let mut client = BufReader::new(client);
     let mut head = Vec::new();
@@ -74,7 +82,7 @@ fn relay(client: TcpStream, wifi: &Wifi, auth: &str) -> Result<()> {
         .host_str()
         .context("Missing destination")?
         .trim_matches(['[', ']']);
-    let mut remote = wifi.connect(host, url.port_or_known_default().context("Unknown port")?)?;
+    let mut remote = connect(host, url.port_or_known_default().context("Unknown port")?)?;
     if is_connect {
         client
             .get_mut()
@@ -143,20 +151,43 @@ pub fn run() -> Result<()> {
         .map(|s| s.split('%').next().unwrap_or("").parse::<IpAddr>())
         .collect::<std::result::Result<Vec<_>, _>>()?;
     let wifi = Arc::new(Wifi::from_interface(index, servers)?);
-    if mode == "check" {
-        println!("{}", if probe(&wifi)? { "captive" } else { "online" });
-        return Ok(());
-    }
-    ensure!(mode == "window", "Unknown portal action");
+    ensure!(
+        matches!(mode.as_str(), "window" | "check"),
+        "Unknown portal action"
+    );
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
     let mut bytes = [0; 32];
     rand_bytes(&mut bytes)?;
-    let secret = STANDARD.encode(bytes);
+    let secret: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
     let auth = Arc::new(format!(
         "Basic {}",
         STANDARD.encode(format!("openwarp:{secret}"))
     ));
-    println!("{} {secret}", listener.local_addr()?.port());
+    let port = listener.local_addr()?.port();
+    let check_wifi = wifi.clone();
+    let server = thread::spawn(move || -> Result<()> {
+        for client in listener.incoming() {
+            let client = client?;
+            if Arc::strong_count(&wifi) > 40 {
+                continue;
+            }
+            let (wifi, auth) = (wifi.clone(), auth.clone());
+            thread::spawn(move || {
+                let _ = relay(client, &auth, |host, port| wifi.connect(host, port));
+            });
+        }
+        Ok(())
+    });
+    if mode == "check" {
+        let state = match super::capport::check(row.InterfaceGuid, port, &secret) {
+            Some(value) => value,
+            None if probe(&check_wifi)? => "captive".into(),
+            None => "online".into(),
+        };
+        println!("{state}");
+        return Ok(());
+    }
+    println!("{port} {secret}");
     io::stdout().flush()?;
     thread::spawn(|| {
         let _ = io::stdin().read(&mut [0]);
@@ -166,15 +197,77 @@ pub fn run() -> Result<()> {
         thread::sleep(Duration::from_secs(600));
         std::process::exit(0);
     });
-    for client in listener.incoming() {
-        let client = client?;
-        if Arc::strong_count(&wifi) > 40 {
-            continue;
-        }
-        let (wifi, auth) = (wifi.clone(), auth.clone());
-        thread::spawn(move || {
-            let _ = relay(client, &wifi, &auth);
+    server
+        .join()
+        .map_err(|_| anyhow::anyhow!("Wi-Fi relay stopped"))?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{captive_response, relay};
+    use std::{
+        io::{BufRead, BufReader, Read, Write},
+        net::{Ipv4Addr, TcpListener, TcpStream},
+        thread,
+    };
+
+    #[test]
+    fn detects_intercepted_success_and_redirect() {
+        assert!(!captive_response(b"HTTP/1.1 200 OK\r\n\r\nMicrosoft Connect Test").unwrap());
+        assert!(captive_response(b"HTTP/1.1 200 OK\r\n\r\n<form>login</form>").unwrap());
+        assert!(captive_response(b"HTTP/1.1 302 Found\r\nLocation: /login\r\n\r\n").unwrap());
+        assert!(captive_response(b"incomplete").is_err());
+    }
+
+    fn pair() -> (TcpStream, TcpStream) {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        (client, listener.accept().unwrap().0)
+    }
+
+    #[test]
+    fn unauthorized_proxy_request_never_opens_an_uplink_socket() {
+        let (mut browser, client) = pair();
+        browser
+            .write_all(b"GET http://portal.test/ HTTP/1.1\r\n\r\n")
+            .unwrap();
+        relay(client, "Basic secret", |_, _| panic!("unexpected uplink")).unwrap();
+        let mut response = String::new();
+        browser.read_to_string(&mut response).unwrap();
+        assert!(response.starts_with("HTTP/1.1 407 "));
+    }
+
+    #[test]
+    fn portal_receives_form_but_never_proxy_credentials() {
+        let (mut browser, client) = pair();
+        let (relay_end, portal) = pair();
+        thread::scope(|scope| {
+            scope.spawn(move || {
+                let mut peer = BufReader::new(portal);
+                let mut headers = String::new();
+                while !headers.ends_with("\r\n\r\n") {
+                    assert!(peer.read_line(&mut headers).unwrap() > 0);
+                }
+                assert!(headers.starts_with("POST /login?user=1 HTTP/1.1\r\n"));
+                assert!(!headers.to_ascii_lowercase().contains("proxy-authorization"));
+                let mut body = [0; 3];
+                peer.read_exact(&mut body).unwrap();
+                assert_eq!(&body, b"yes");
+                peer.get_mut()
+                    .write_all(b"HTTP/1.0 200 OK\r\n\r\nsigned in")
+                    .unwrap();
+            });
+            scope.spawn(move || {
+                relay(client, "Basic secret", |host, port| {
+                    assert_eq!((host, port), ("portal.test", 80));
+                    Ok(relay_end)
+                })
+                .unwrap();
+            });
+            browser.write_all(b"POST http://portal.test/login?user=1 HTTP/1.1\r\nProxy-Authorization: Basic secret\r\nContent-Length: 3\r\n\r\nyes").unwrap();
+            let mut response = String::new();
+            browser.read_to_string(&mut response).unwrap();
+            assert!(response.ends_with("signed in"));
         });
     }
-    Ok(())
 }

@@ -1,3 +1,4 @@
+mod capport;
 mod enrollment;
 mod guard;
 mod portal;
@@ -45,10 +46,10 @@ impl Worker {
         let signal = stop.clone();
         settings()?.set_value("Status", &"Connecting")?;
         let join = thread::spawn(move || {
-            if let Err(e) = tunnel::run(&signal) {
-                if let Ok(key) = settings() {
-                    let _ = key.set_value("Status", &format!("Error: {e:#}"));
-                }
+            if let Err(e) = tunnel::run(&signal)
+                && let Ok(key) = settings()
+            {
+                let _ = key.set_value("Status", &format!("Error: {e:#}"));
             }
         });
         Ok(Self { stop, join })
@@ -98,7 +99,7 @@ fn supervise(events: mpsc::Receiver<u32>) -> Result<()> {
                 config.set_value("KillSwitch", &kill)?;
                 if wanted != 0 && kill != 0 {
                     // Arm before releasing the active adapter's session filters.
-                    if let Ok(id) = enrollment::load() {
+                    if let Some(id) = enrollment::existing()? {
                         Policy::durable(Some(&id))?;
                     }
                 }
@@ -164,10 +165,10 @@ fn service_main(_: Vec<OsString>) {
         return;
     }
     let result = supervise(events);
-    if let Err(e) = &result {
-        if let Ok(key) = settings() {
-            let _ = key.set_value("Status", &format!("Service error: {e:#}"));
-        }
+    if let Err(e) = &result
+        && let Ok(key) = settings()
+    {
+        let _ = key.set_value("Status", &format!("Service error: {e:#}"));
     }
     let _ = handle.set_service_status(status(ServiceState::Stopped, u32::from(result.is_err())));
 }
@@ -175,7 +176,13 @@ fn service_main(_: Vec<OsString>) {
 pub fn run() -> Result<()> {
     match std::env::args().nth(1).as_deref() {
         Some("service") => Ok(service_dispatcher::start(SERVICE, service_entry)?),
-        Some("disarm") => Policy::durable(None),
+        Some("disarm") => {
+            let key = settings()?;
+            key.set_value("Requested", &0u32)?;
+            key.set_value("KillSwitch", &0u32)?;
+            Policy::durable(None)
+        }
+        Some("uninstall-policy") => Policy::uninstall(),
         Some("portal") => portal::run(),
         _ => bail!("Use the OpenWARP tray to control the installed service"),
     }

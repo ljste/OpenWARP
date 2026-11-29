@@ -16,6 +16,9 @@ $env:CMAKE_POLICY_VERSION_MINIMUM = '3.5'
 cargo build --release --locked --manifest-path core/Cargo.toml
 if ($LASTEXITCODE) { throw 'Rust build failed.' }
 Copy-Item core/target/release/openwarp-tunnel.exe $stage
+$runtime = Get-ChildItem (Join-Path $env:VCToolsRedistDir 'x64/Microsoft.VC*.CRT/vcruntime140.dll') -ErrorAction Stop | Select-Object -First 1
+if (!$runtime) { throw 'Install the x64 C++ redistributable component of Visual Studio Build Tools.' }
+Copy-Item -LiteralPath $runtime.FullName -Destination $stage
 Copy-Item "$work/wintun/wintun/bin/amd64/wintun.dll" $stage
 Copy-Item "$work/wintun/wintun/LICENSE.txt" "$stage/Wintun-LICENSE.txt"
 Copy-Item "$work/webview/LICENSE.txt" "$stage/WebView2-LICENSE.txt"
@@ -34,4 +37,3 @@ if ($LASTEXITCODE) { throw 'Installer build failed.' }
 $installer = Get-Item dist/OpenWARP-Windows-x64.exe
 $hash = (Get-FileHash $installer.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
 [IO.File]::WriteAllText("$($installer.FullName).sha256", "$hash  $($installer.Name)`n", [Text.Encoding]::ASCII)
-
