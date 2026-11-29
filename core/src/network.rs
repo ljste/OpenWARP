@@ -153,9 +153,9 @@ impl Network {
         })
     }
 
-    pub fn claim(&mut self, id: &Identity) -> Result<()> {
+    pub fn claim(&mut self, id: &Identity, active_endpoint: IpAddr) -> Result<()> {
         let name = &self.name;
-        // Interface-owned routes vanish on close. Leave both MASQUE peers on the physical default.
+        // Interface-owned routes vanish on close. Exclude both potential transport peers.
         for edge in [IpAddr::V4(id.endpoint4), IpAddr::V6(id.endpoint6)] {
             let family = if edge.is_ipv4() { "-inet" } else { "-inet6" };
             for (prefix, bits) in capture_prefixes(edge) {
@@ -171,32 +171,15 @@ impl Network {
                     ],
                 )?;
             }
-            if let Ok(actual) = route(family, &edge.to_string()) {
-                ensure!(
-                    actual != *name,
-                    "MASQUE endpoint would route back into OpenWARP"
-                );
-            }
         }
         let dns = unsafe { openwarp_dns_open(CString::new(name.as_str())?.as_ptr()) };
         ensure!(!dns.is_null(), "macOS refused the OpenWARP DNS service");
         self.dns = dns;
-        self.verify_capture()
+        self.verify_capture(active_endpoint)
     }
 
-    pub fn verify_capture(&self) -> Result<()> {
-        let name = &self.name;
-        for (family, dest) in [
-            ("-inet", "1.1.1.1"),
-            ("-inet", "8.8.8.8"),
-            ("-inet6", "2606:4700:4700::1111"),
-        ] {
-            ensure!(
-                route(family, dest)? == *name,
-                "Another service controls the {} route",
-                dest
-            );
-        }
+    pub fn verify_capture(&self, active_endpoint: IpAddr) -> Result<()> {
+        verify_tunnel_routes(&self.name, active_endpoint, route)?;
         for _ in 0..20 {
             if default_dns_is_openwarp(&output("/usr/sbin/scutil", &["--dns"])?) {
                 return Ok(());
@@ -213,6 +196,36 @@ impl Drop for Network {
             unsafe { openwarp_dns_close(self.dns) };
         }
     }
+}
+
+fn verify_tunnel_routes(
+    tunnel: &str,
+    active_endpoint: IpAddr,
+    lookup: impl Fn(&str, &str) -> Result<String>,
+) -> Result<()> {
+    let family = if active_endpoint.is_ipv4() {
+        "-inet"
+    } else {
+        "-inet6"
+    };
+    let uplink = lookup(family, &active_endpoint.to_string())
+        .with_context(|| format!("Find uplink route for active WARP endpoint {active_endpoint}"))?;
+    ensure!(
+        uplink != tunnel,
+        "Active WARP endpoint {active_endpoint} would route back into OpenWARP"
+    );
+
+    for (family, dest) in [
+        ("-inet", "1.1.1.1"),
+        ("-inet", "8.8.8.8"),
+        ("-inet6", "2606:4700:4700::1111"),
+    ] {
+        ensure!(
+            lookup(family, dest)? == tunnel,
+            "Another service controls the {dest} route"
+        );
+    }
+    Ok(())
 }
 
 fn capture_prefixes(edge: IpAddr) -> Vec<(IpAddr, u8)> {
@@ -254,7 +267,7 @@ fn default_dns_is_openwarp(output: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{capture_prefixes, default_dns_is_openwarp};
+    use super::{capture_prefixes, default_dns_is_openwarp, verify_tunnel_routes};
     use std::net::IpAddr;
 
     #[test]
@@ -285,6 +298,39 @@ mod tests {
                 }
             );
             assert!(ranges.windows(2).all(|w| w[0].1 + 1 == w[1].0));
+        }
+    }
+
+    #[test]
+    fn one_physical_family_can_carry_both_tunnel_families() {
+        for active in ["162.159.198.2", "2606:4700:103::2"] {
+            let endpoint = active.parse::<IpAddr>().unwrap();
+            let lookup = |family: &str, dest: &str| {
+                if dest == active {
+                    assert_eq!(
+                        family,
+                        if endpoint.is_ipv4() {
+                            "-inet"
+                        } else {
+                            "-inet6"
+                        }
+                    );
+                    Ok("en0".to_owned())
+                } else {
+                    Ok("utun3".to_owned())
+                }
+            };
+            assert!(verify_tunnel_routes("utun3", endpoint, lookup).is_ok());
+            assert!(verify_tunnel_routes("utun3", endpoint, |_, _| Ok("utun3".into())).is_err());
+            assert!(
+                verify_tunnel_routes("utun3", endpoint, |family, dest| {
+                    if dest == "2606:4700:4700::1111" {
+                        return Ok("en0".into());
+                    }
+                    lookup(family, dest)
+                })
+                .is_err()
+            );
         }
     }
 

@@ -77,6 +77,10 @@ impl Tunnel {
         Ok(peer)
     }
 
+    pub fn endpoint(&self) -> IpAddr {
+        self.remote.ip()
+    }
+
     pub fn fd(&self) -> RawFd {
         self.socket.as_raw_fd()
     }

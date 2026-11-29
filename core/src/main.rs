@@ -167,7 +167,7 @@ fn serve(peer: &mut UnixStream) -> Result<()> {
         peer,
         ["1.0.0.1", "[2606:4700:4700::1001]"],
     )?;
-    network.claim(&id)?;
+    network.claim(&id, tunnel.endpoint())?;
     verify_interface(
         &mut tunnel,
         &network,
@@ -188,7 +188,7 @@ fn serve(peer: &mut UnixStream) -> Result<()> {
             }
             match Tunnel::dial(&id, fd).and_then(|mut candidate| {
                 probe::verify(&mut candidate, &id, fd)?;
-                network.verify_capture()?;
+                network.verify_capture(candidate.endpoint())?;
                 verify_interface(
                     &mut candidate,
                     &network,
