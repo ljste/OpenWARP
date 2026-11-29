@@ -50,9 +50,12 @@ fn forward(
     let read = session.get_read_wait_event()?.0 as SignalId;
     let mut frame = [0u8; 1282];
     let mut checking = true;
+    let mut pending_packets = true;
     loop {
         tunnel.flush()?;
-        let wait = if checking {
+        let wait = if pending_packets {
+            Duration::ZERO
+        } else if checking {
             tunnel.timeout().min(Duration::from_millis(150))
         } else {
             tunnel.timeout()
@@ -67,11 +70,15 @@ fn forward(
             Err(e) if e.raw_os_error() == Some(111) => Ok(()),
             Err(e) => Err(e.into()),
         })?;
-        if events[2] {
+        if events[2] || pending_packets {
+            pending_packets = true;
             for _ in 0..256 {
                 match session.try_recv(&mut frame[2..]) {
                     Ok(n) => tunnel.send(&frame[..n + 2])?,
-                    Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
+                    Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                        pending_packets = false;
+                        break;
+                    }
                     Err(e) => return Err(e.into()),
                 }
             }
