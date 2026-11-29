@@ -1,14 +1,17 @@
-use crate::{identity::Identity, network::ready, transport::Tunnel};
+use crate::{
+    identity::Identity,
+    network::{SignalId, ready},
+    transport::Tunnel,
+};
 use anyhow::{Result, ensure};
 use boring::rand::rand_bytes;
 use etherparse::{PacketBuilder, SlicedPacket, TransportSlice};
 use std::{
     net::Ipv6Addr,
-    os::fd::RawFd,
     time::{Duration, Instant},
 };
 
-pub fn verify(tunnel: &mut Tunnel, id: &Identity, control: RawFd) -> Result<()> {
+pub fn verify(tunnel: &mut Tunnel, id: &Identity, control: SignalId) -> Result<()> {
     let mut random = [0; 4];
     rand_bytes(&mut random)?;
     let tx = &random[..2];

@@ -1,20 +1,25 @@
 use anyhow::{Context, Result, bail, ensure};
 use boring::rand::rand_bytes;
+#[cfg(target_os = "macos")]
 use serde::Deserialize;
 use simple_dns::{CLASS, Name, Packet, PacketFlag, Question, TYPE, rdata::RData};
 use socket2::{Domain, Socket, Type};
 use std::{
-    ffi::{CStr, CString},
     io::{Read, Write},
     net::{IpAddr, SocketAddr, TcpListener, TcpStream, UdpSocket},
     num::NonZeroU32,
     time::Duration,
 };
 
+#[cfg(target_os = "macos")]
+use std::ffi::{CStr, CString};
+
+#[cfg(target_os = "macos")]
 unsafe extern "C" {
     fn openwarp_wifi_dns() -> *mut libc::c_char;
 }
 
+#[cfg(target_os = "macos")]
 #[derive(Deserialize)]
 struct Service {
     interface: String,
@@ -22,6 +27,7 @@ struct Service {
 }
 
 pub struct Wifi {
+    #[cfg(target_os = "macos")]
     pub name: String,
     index: NonZeroU32,
     servers: Vec<SocketAddr>,
@@ -31,6 +37,7 @@ const DNS_TIMEOUT: Duration = Duration::from_secs(2);
 pub const WEB_PORTS: &[u16] = &[80, 443, 8000, 8080, 8443, 8843, 8880];
 
 impl Wifi {
+    #[cfg(target_os = "macos")]
     pub fn current() -> Result<Self> {
         let data = unsafe { openwarp_wifi_dns() };
         ensure!(
@@ -58,6 +65,18 @@ impl Wifi {
         })
     }
 
+    #[cfg(windows)]
+    pub fn from_interface(index: u32, servers: Vec<IpAddr>) -> Result<Self> {
+        let index = NonZeroU32::new(index).context("Missing Wi-Fi interface")?;
+        let servers: Vec<_> = servers
+            .into_iter()
+            .filter(|ip| !ip.is_loopback() && !ip.is_unspecified())
+            .map(|ip| Self::address(ip, 53, index))
+            .collect();
+        ensure!(!servers.is_empty(), "Wi-Fi has no DNS server");
+        Ok(Self { index, servers })
+    }
+
     fn address(ip: IpAddr, port: u16, index: NonZeroU32) -> SocketAddr {
         let mut addr = SocketAddr::new(ip, port);
         if let SocketAddr::V6(v6) = &mut addr
@@ -70,6 +89,9 @@ impl Wifi {
 
     fn socket(&self, address: SocketAddr, kind: Type) -> Result<Socket> {
         let sock = Socket::new(Domain::for_address(address), kind, None)?;
+        #[cfg(windows)]
+        crate::network::bind_interface(&sock, address.is_ipv4(), self.index.get())?;
+        #[cfg(target_os = "macos")]
         if address.is_ipv4() {
             sock.bind_device_by_index_v4(Some(self.index))?;
         } else {

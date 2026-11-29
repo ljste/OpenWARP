@@ -1,19 +1,18 @@
 use crate::{
     identity::Identity,
-    network::{physical_socket, ready},
+    network::{SignalId, TransportSocket, physical_socket, ready, socket_signal},
 };
 use anyhow::{Context, Result, bail, ensure};
 use boring::rand::rand_bytes;
 use quiche::h3::{self, Header, NameValue};
 use std::{
     io,
-    net::{IpAddr, SocketAddr, UdpSocket},
-    os::fd::{AsRawFd, RawFd},
+    net::{IpAddr, SocketAddr},
     time::{Duration, Instant},
 };
 
 pub struct Tunnel {
-    socket: UdpSocket,
+    socket: TransportSocket,
     local: SocketAddr,
     remote: SocketAddr,
     conn: quiche::Connection,
@@ -23,7 +22,7 @@ pub struct Tunnel {
 }
 
 impl Tunnel {
-    pub fn dial(id: &Identity, control: RawFd) -> Result<Self> {
+    pub fn dial(id: &Identity, control: SignalId) -> Result<Self> {
         let endpoints = [IpAddr::V4(id.endpoint4), IpAddr::V6(id.endpoint6)];
         let mut errors = Vec::new();
         for edge in endpoints {
@@ -38,7 +37,7 @@ impl Tunnel {
         bail!("WARP handshake failed. {}", errors.join("; "))
     }
 
-    fn open(id: &Identity, edge: IpAddr, control: RawFd) -> Result<Self> {
+    fn open(id: &Identity, edge: IpAddr, control: SignalId) -> Result<Self> {
         let socket = physical_socket(edge)?;
         let local = socket.local_addr()?;
         let remote = socket.peer_addr()?;
@@ -77,12 +76,13 @@ impl Tunnel {
         Ok(peer)
     }
 
+    #[cfg(target_os = "macos")]
     pub fn endpoint(&self) -> IpAddr {
         self.remote.ip()
     }
 
-    pub fn fd(&self) -> RawFd {
-        self.socket.as_raw_fd()
+    pub fn fd(&self) -> SignalId {
+        socket_signal(&self.socket)
     }
 
     pub fn timeout(&self) -> Duration {
@@ -110,6 +110,8 @@ impl Tunnel {
 
     pub fn advance(&mut self, readable: bool) -> Result<()> {
         if readable {
+            #[cfg(windows)]
+            self.socket.acknowledge()?;
             let mut buf = [0u8; 65535];
             for _ in 0..64 {
                 let size = match self.socket.recv(&mut buf) {
