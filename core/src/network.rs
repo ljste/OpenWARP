@@ -10,6 +10,13 @@ use std::{
 };
 use tun::AbstractDevice;
 
+pub type SignalId = RawFd;
+pub type TransportSocket = UdpSocket;
+
+pub fn socket_signal(socket: &TransportSocket) -> SignalId {
+    socket.as_raw_fd()
+}
+
 unsafe extern "C" {
     fn openwarp_dns_open(interface: *const libc::c_char) -> *mut c_void;
     fn openwarp_dns_close(session: *mut c_void);

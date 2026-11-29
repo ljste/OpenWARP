@@ -1,0 +1,24 @@
+name: Build macOS package
+on:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: macos-15
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}/.build/cargo
+      CMAKE_POLICY_VERSION_MINIMUM: "3.5"
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup update stable && rustup default stable
+      - run: ./script/build_and_run.sh --package
+      - run: cargo test --locked --release --manifest-path core/Cargo.toml
+      - working-directory: dist
+        run: shasum -a 256 OpenWARP-arm64.pkg > OpenWARP-arm64.pkg.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: OpenWARP-macOS-arm64
+          path: dist/OpenWARP-arm64.pkg*
+          if-no-files-found: error
