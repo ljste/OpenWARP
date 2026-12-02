@@ -1,7 +1,7 @@
 [Setup]
 AppId={{57B142FA-0033-428C-BACF-3FA28E068823}
 AppName=OpenWARP
-AppVersion=0.5.0
+AppVersion=0.5.1
 AppPublisher=OpenWARP
 AppPublisherURL=https://github.com/ljste/OpenWARP
 DefaultDirName={autopf}\OpenWARP

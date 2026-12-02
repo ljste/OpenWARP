@@ -34,7 +34,9 @@ Enable **Allow Tailscale peers** in the Windows tray menu or **Settings > Allow 
 
 The option lets incoming and outgoing traffic between Tailscale IPv4 and IPv6 addresses pass on the detected Tailscale tunnel. Windows uses the standard Tailscale adapter. macOS uses the Tailscale IPv6 address to identify the tunnel and applies the exception while the OpenWARP packet filter is armed. Tailnet grants and the host firewall still control access to services.
 
-Use Tailscale with its exit node disabled. Ordinary internet traffic still goes through WARP, including Tailscale control and relay connections. Some Windows setups need Tailscale's `TS_BIND_TO_INTERFACE_BY_ROUTE=true` setting to route its control and relay connections through WARP.
+Use Tailscale with its exit node disabled. Ordinary internet traffic still goes through WARP. Tailscale's control and relay connections also need to follow the WARP route. Some Windows setups need Tailscale's `TS_BIND_TO_INTERFACE_BY_ROUTE=true` setting for this.
+
+If the standalone macOS Tailscale client reports `no route to host` while OpenWARP is connected, add `TS_BIND_TO_INTERFACE_BY_ROUTE=true` to `/private/var/root/Library/Containers/io.tailscale.ipn.macsys.network-extension/Data/tailscaled-env.txt` with administrator privileges. Preserve any existing settings in the file, then restart the Tailscale VPN. This makes Tailscale select the interface from the route to each destination.
 
 ## macOS install and connect
 

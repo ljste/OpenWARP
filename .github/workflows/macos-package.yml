@@ -1,4 +1,4 @@
-name: Build macOS package
+name: Build installer packages
 on:
   pull_request:
   workflow_dispatch:
@@ -21,4 +21,27 @@ jobs:
         with:
           name: OpenWARP-macOS-arm64
           path: dist/OpenWARP-arm64.pkg*
+          if-no-files-found: error
+  windows:
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup update stable
+      - run: rustup default stable
+      - name: Build and test the Windows installer
+        shell: pwsh
+        run: |
+          $programFilesX86 = ${env:ProgramFiles(x86)}
+          $vswhere = Join-Path $programFilesX86 'Microsoft Visual Studio/Installer/vswhere.exe'
+          $visualStudio = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          Import-Module (Join-Path $visualStudio 'Common7/Tools/Microsoft.VisualStudio.DevShell.dll')
+          Enter-VsDevShell -VsInstallPath $visualStudio -SkipAutomaticLocation -DevCmdArguments '-arch=x64 -host_arch=x64'
+          $env:LIBCLANG_PATH = Join-Path $env:ProgramFiles 'LLVM/bin'
+          $iscc = Join-Path $programFilesX86 'Inno Setup 6/ISCC.exe'
+          ./script/build_windows.ps1 -Iscc $iscc
+          cargo test --locked --release --manifest-path core/Cargo.toml
+      - uses: actions/upload-artifact@v4
+        with:
+          name: OpenWARP-Windows-x64
+          path: dist/OpenWARP-Windows-x64.exe*
           if-no-files-found: error
