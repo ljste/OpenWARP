@@ -38,6 +38,8 @@ Use Tailscale with its exit node disabled. Ordinary internet traffic still goes 
 
 If the standalone macOS Tailscale client reports `no route to host` while OpenWARP is connected, add `TS_BIND_TO_INTERFACE_BY_ROUTE=true` to `/private/var/root/Library/Containers/io.tailscale.ipn.macsys.network-extension/Data/tailscaled-env.txt` with administrator privileges. Preserve any existing settings in the file, then restart the Tailscale VPN. This makes Tailscale select the interface from the route to each destination.
 
+If Tailscale reports **DNS Unavailable** because the local network's DNS servers cannot be reached over WARP, try adding `TS_DEBUG_SCOPE_QUAD100_MACOS=true` to the same file and restarting Tailscale. For eligible MagicDNS configurations, this uses Tailscale for tailnet names and leaves public DNS to macOS and OpenWARP. This was tested with standalone Tailscale 1.104.7 and a tailnet without custom nameservers.
+
 ## macOS install and connect
 
 1. Install the Apple Silicon preview package from [Releases](https://github.com/ljste/OpenWARP/releases), or build a package on your Mac using the commands below. The preview installer is unsigned and unnotarized. The deployment target is macOS 14 or later. The tested hardware is Apple Silicon.
