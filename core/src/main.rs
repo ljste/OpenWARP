@@ -13,6 +13,8 @@ mod portal;
 #[cfg(target_os = "macos")]
 mod portal_routes;
 mod probe;
+#[cfg(any(target_os = "macos", test))]
+mod tailnet;
 mod transport;
 mod wifi;
 #[cfg(windows)]

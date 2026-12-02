@@ -104,6 +104,9 @@ fn supervise(events: mpsc::Receiver<u32>) -> Result<()> {
                     }
                 }
             }
+            132 | 133 => {
+                config.set_value("AllowTailscale", &u32::from(command == 132))?;
+            }
             0 => {
                 if let Some(w) = worker.take() {
                     w.stop();

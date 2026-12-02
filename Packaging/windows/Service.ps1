@@ -20,7 +20,7 @@ if ($Action -eq 'Uninstall') {
     if ($service) { Invoke-ServiceControl @('delete', 'OpenWARP') }
     $key = 'HKLM:\SOFTWARE\OpenWARP'
     if (Test-Path $key) {
-        foreach ($name in 'Requested','KillSwitch','Status') { Remove-ItemProperty $key -Name $name -ErrorAction SilentlyContinue }
+        foreach ($name in 'Requested','KillSwitch','AllowTailscale','Status') { Remove-ItemProperty $key -Name $name -ErrorAction SilentlyContinue }
         Remove-ItemProperty "$key/Session" -Name Requested -ErrorAction SilentlyContinue
     }
     return
@@ -31,7 +31,7 @@ if (!$service) {
 }
 Invoke-ServiceControl @('failure', 'OpenWARP', 'reset=', '86400', 'actions=', 'restart/20000/restart/20000/restart/60000')
 Invoke-ServiceControl @('failureflag','OpenWARP','1')
-# Local interactive sessions can query and send the four tray controls. Network logons cannot.
+# Local interactive sessions can query and send tray controls. Network logons cannot.
 Invoke-ServiceControl @('sdset','OpenWARP','D:(D;;CR;;;NU)(A;;GA;;;SY)(A;;GA;;;BA)(A;;CCLCSWLORCCR;;;IU)')
 $key = 'HKLM:\SOFTWARE\OpenWARP'
 if (!(Test-Path $key)) { New-Item $key | Out-Null }

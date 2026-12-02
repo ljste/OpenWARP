@@ -10,6 +10,7 @@ final class OpenWARPApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let manualSignIn = NSMenuItem(title: "Sign In to Wi-Fi…", action: #selector(signInToWifi), keyEquivalent: "")
     private let login = NSMenuItem()
     private let killSwitch = NSMenuItem()
+    private let allowTailscale = NSMenuItem()
     private let resumeInternet = NSMenuItem()
     private lazy var session = TunnelSession { [weak self] status in self?.render(status) }
     private var loginProcess: Process?
@@ -49,6 +50,11 @@ final class OpenWARPApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         killSwitch.target = self
         killSwitch.action = #selector(toggleKillSwitch)
         settingsMenu.addItem(killSwitch)
+        allowTailscale.title = "Allow Tailscale Peers"
+        allowTailscale.toolTip = "Allow private peer traffic on the Tailscale tunnel."
+        allowTailscale.target = self
+        allowTailscale.action = #selector(toggleTailscale)
+        settingsMenu.addItem(allowTailscale)
         resumeInternet.title = "Resume Ordinary Internet"
         resumeInternet.target = self
         resumeInternet.action = #selector(manualDisconnect)
@@ -65,6 +71,7 @@ final class OpenWARPApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func menuWillOpen(_ menu: NSMenu) {
         let mode = KillSwitch.mode
         killSwitch.state = mode == nil ? .mixed : mode == .off ? .off : .on
+        allowTailscale.state = KillSwitch.allowsTailscale ? .on : .off
         resumeInternet.isHidden = mode != .armed || session.active
         login.state = SMAppService.mainApp.status == .enabled ? .on : .off
     }
@@ -116,6 +123,14 @@ final class OpenWARPApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
             } else {
                 try KillSwitch.apply("disable")
             }
+        } catch {
+            NSAlert(error: error).runModal()
+        }
+    }
+
+    @objc private func toggleTailscale() {
+        do {
+            try KillSwitch.apply(KillSwitch.allowsTailscale ? "tailscale-off" : "tailscale-on")
         } catch {
             NSAlert(error: error).runModal()
         }

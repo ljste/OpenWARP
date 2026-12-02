@@ -28,6 +28,14 @@ For recovery, `sc.exe control OpenWARP 129` requests a manual disconnect. If the
 
 Use an x64 Visual Studio Developer shell with the C++ build tools and Windows SDK, stable Rust MSVC, CMake, libclang, Python 3, and Inno Setup 6. Set `LIBCLANG_PATH` to the directory containing `libclang.dll` and run `.\script\build_windows.ps1` in PowerShell. Pass `-Iscc` if Inno Setup is installed elsewhere. The build pins and verifies the Wintun and WebView2 SDK archives, bundles their notices, and writes the installer and checksum to `dist`.
 
+## Tailscale peer traffic
+
+Enable **Allow Tailscale peers** in the Windows tray menu or **Settings > Allow Tailscale Peers** on macOS. The option is off by default. On Windows, changing it reconnects OpenWARP.
+
+The option lets incoming and outgoing traffic between Tailscale IPv4 and IPv6 addresses pass on the detected Tailscale tunnel. Windows uses the standard Tailscale adapter. macOS uses the Tailscale IPv6 address to identify the tunnel and applies the exception while the OpenWARP packet filter is armed. Tailnet grants and the host firewall still control access to services.
+
+Use Tailscale with its exit node disabled. Ordinary internet traffic still goes through WARP, including Tailscale control and relay connections. Some Windows setups need Tailscale's `TS_BIND_TO_INTERFACE_BY_ROUTE=true` setting to route its control and relay connections through WARP.
+
 ## macOS install and connect
 
 1. Install the Apple Silicon preview package from [Releases](https://github.com/ljste/OpenWARP/releases), or build a package on your Mac using the commands below. The preview installer is unsigned and unnotarized. The deployment target is macOS 14 or later. The tested hardware is Apple Silicon.

@@ -7,7 +7,7 @@ use std::{
     io::{self, BufRead, BufReader, Read, Write},
     os::fd::{AsRawFd, FromRawFd},
     os::unix::net::{UnixListener, UnixStream},
-    time::Duration,
+    time::{Duration, Instant},
 };
 use transport::Tunnel;
 
@@ -36,6 +36,7 @@ fn forward(
 ) -> Result<()> {
     let mut frame = [0u8; 1282];
     let mut counts = [0_u64; 2];
+    let mut refresh_peers_at = Instant::now();
     loop {
         if let Some(result) = until.and_then(|rx| rx.try_recv().ok()) {
             return result.with_context(|| {
@@ -45,13 +46,21 @@ fn forward(
                 )
             });
         }
+        let now = Instant::now();
+        if now >= refresh_peers_at {
+            guard::refresh_tailscale()?;
+            refresh_peers_at = now + Duration::from_secs(2);
+        }
         tunnel.flush()?;
+        let wait = tunnel
+            .timeout()
+            .min(refresh_peers_at.saturating_duration_since(Instant::now()));
         let events = ready(
             &[tunnel.fd(), network.device.as_raw_fd(), peer.as_raw_fd()],
             if until.is_some() {
-                tunnel.timeout().min(Duration::from_millis(100))
+                wait.min(Duration::from_millis(100))
             } else {
-                tunnel.timeout()
+                wait
             },
         )?;
         if events[2] {
@@ -216,7 +225,8 @@ fn listener() -> Result<UnixListener> {
 fn activate() -> Result<()> {
     guard::restore()?;
     let (mut peer, _) = listener()?.accept()?;
-    if let Err(error) = serve(&mut peer) {
+    let result = serve(&mut peer);
+    if let Err(error) = result.and(guard::deactivate()) {
         let _ = report(&mut peer, "error", &format!("{error:#}"));
     }
     Ok(())

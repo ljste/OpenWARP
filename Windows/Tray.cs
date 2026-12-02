@@ -16,7 +16,7 @@ namespace OpenWarp {
         const string LoginKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
         const string Terms = "https://www.cloudflare.com/application/terms/";
         readonly NotifyIcon icon;
-        readonly ToolStripMenuItem status, connect, disconnect, kill, login, signin;
+        readonly ToolStripMenuItem status, connect, disconnect, kill, login, tailscale, signin;
         readonly System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer();
         bool checking;
         int networkChanged;
@@ -72,6 +72,7 @@ namespace OpenWarp {
             menu.Items.Add(new ToolStripSeparator());
             login = Item(menu, "Connect at login", delegate { if (AtLogin || Consent()) AtLogin = !AtLogin; });
             kill = Item(menu, "Kill switch", delegate { Command(Flag("KillSwitch") ? 131 : 130); });
+            tailscale = Item(menu, "Allow Tailscale peers", delegate { Command(Flag("AllowTailscale") ? 133 : 132); });
             signin = Item(menu, "Sign in to Wi-Fi...", delegate { OpenPortal(Wireless()); });
             menu.Items.Add(new ToolStripSeparator());
             Item(menu, "Quit and disconnect", delegate { Command(129); ExitThread(); });
@@ -94,6 +95,7 @@ namespace OpenWarp {
             status.ToolTipText = state;
             icon.Text = "OpenWARP: " + status.Text.Substring(0, Math.Min(45, status.Text.Length));
             kill.Checked = Flag("KillSwitch"); login.Checked = AtLogin;
+            tailscale.Checked = Flag("AllowTailscale");
             connect.Enabled = !wanted; disconnect.Enabled = wanted;
             signin.Enabled = wanted && Wireless() != null;
         }

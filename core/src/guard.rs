@@ -1,4 +1,7 @@
-use crate::identity::Identity;
+use crate::{
+    identity::Identity,
+    tailnet::{self, PeerAddress},
+};
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -11,6 +14,7 @@ use std::{
 };
 
 const MODE: &str = "/var/db/io.github.ljste.openwarp.kill-switch";
+const TAILSCALE: &str = "/var/db/io.github.ljste.openwarp.tailscale";
 const CONTEXT: &str = "/var/run/io.github.ljste.openwarp.context";
 const TOKEN: &str = "/var/run/io.github.ljste.openwarp.pf-token";
 const LOCK: &str = "/var/run/io.github.ljste.openwarp.guard-lock";
@@ -63,23 +67,43 @@ pub struct Link {
     ipv4: Ipv4Addr,
     ipv6: Ipv6Addr,
     interface: Option<String>,
+    #[serde(default)]
+    tailscale: Vec<PeerAddress>,
 }
 
 impl Link {
     pub fn update(id: &Identity, name: Option<&str>) -> Result<()> {
         let _lock = lock()?;
-        let link = Self {
+        let mut link = Self {
             endpoint4: id.endpoint4,
             endpoint6: id.endpoint6,
             ipv4: id.ipv4,
             ipv6: id.ipv6,
             interface: name.map(String::from),
+            tailscale: Vec::new(),
         };
-        atomic_write(CONTEXT, &serde_json::to_vec(&link)?)?;
+        link.refresh_peers(tailscale_allowed()?);
+        link.save()?;
         if Mode::load()? == Mode::Armed {
             enforce(Some(&link), false)?;
         }
         Ok(())
+    }
+
+    fn save(&self) -> Result<()> {
+        atomic_write(CONTEXT, &serde_json::to_vec(self)?)
+    }
+
+    fn refresh_peers(&mut self, allowed: bool) -> bool {
+        let next = match self.interface.as_deref() {
+            Some(interface) if allowed => tailnet::addresses(interface),
+            _ => Vec::new(),
+        };
+        if self.tailscale == next {
+            return false;
+        }
+        self.tailscale = next;
+        true
     }
 }
 
@@ -153,6 +177,9 @@ fn rules(link: Option<&Link>) -> Result<String> {
                 text += &format!(
                     "pass out quick on {name} from {ip} to any no state\npass in quick on {name} from any to {ip} no state\n"
                 );
+            }
+            for peer in &link.tailscale {
+                peer.append_pf_rules(&mut text);
             }
         }
         for edge in [link.endpoint4.to_string(), link.endpoint6.to_string()] {
@@ -234,14 +261,81 @@ fn context() -> Result<Option<Link>> {
     }
 }
 
+fn tailscale_allowed() -> Result<bool> {
+    match fs::read_to_string(TAILSCALE).as_deref() {
+        Ok("on") => Ok(true),
+        Ok("off") => Ok(false),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+        _ => bail!("Cannot read the OpenWARP Tailscale setting"),
+    }
+}
+
+fn sync_tailscale(allowed: bool) -> Result<()> {
+    if let Some(mut link) = context()?
+        && link.refresh_peers(allowed)
+    {
+        if Mode::load()? == Mode::Armed {
+            enforce(Some(&link), false)?;
+        }
+        link.save()?;
+    }
+    Ok(())
+}
+
+fn change_tailscale(allowed: bool) -> Result<()> {
+    if tailscale_allowed()? == allowed {
+        return Ok(());
+    }
+    atomic_write(TAILSCALE, if allowed { b"on" } else { b"off" })?;
+    if let Err(error) = sync_tailscale(allowed) {
+        atomic_write(TAILSCALE, if allowed { b"off" } else { b"on" })?;
+        if Mode::load()? == Mode::Armed {
+            enforce(context()?.as_ref(), false).context("Could not restore peer rules")?;
+        }
+        return Err(error);
+    }
+    Ok(())
+}
+
+pub fn refresh_tailscale() -> Result<()> {
+    if !tailscale_allowed()? || Mode::load()? != Mode::Armed {
+        return Ok(());
+    }
+    let _lock = lock()?;
+    sync_tailscale(tailscale_allowed()?)
+}
+
+pub fn deactivate() -> Result<()> {
+    let _lock = lock()?;
+    if let Some(mut link) = context()?
+        && link.interface.take().is_some()
+    {
+        link.tailscale.clear();
+        link.save()?;
+        if Mode::load()? == Mode::Armed {
+            enforce(Some(&link), false)?;
+        }
+    }
+    Ok(())
+}
+
 fn change(action: &str) -> Result<()> {
     let _lock = lock()?;
+    if matches!(action, "tailscale-on" | "tailscale-off") {
+        return change_tailscale(action == "tailscale-on");
+    }
     let old = Mode::load()?;
     let next = old.next(action)?;
     if old == next {
         return Ok(());
     }
-    let link = context()?;
+    let mut link = context()?;
+    if next == Mode::Armed
+        && let Some(current) = &mut link
+        && current.refresh_peers(tailscale_allowed()?)
+    {
+        current.save()?;
+    }
     atomic_write(MODE, next.name().as_bytes())?;
     let applied = match (old, next) {
         (_, Mode::Armed) => enforce(link.as_ref(), true),

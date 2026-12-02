@@ -16,6 +16,11 @@ enum KillSwitch {
         }
     }
 
+    static var allowsTailscale: Bool {
+        let path = "/var/db/io.github.ljste.openwarp.tailscale"
+        return (try? String(contentsOfFile: path, encoding: .utf8)) == "on"
+    }
+
     static func apply(_ action: String) throws {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/Library/PrivilegedHelperTools/OpenWARP Guard")

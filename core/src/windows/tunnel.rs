@@ -1,4 +1,8 @@
-use super::{enrollment, guard::Policy, settings};
+use super::{
+    enrollment,
+    guard::{ConnectedPolicy, Policy},
+    settings,
+};
 use crate::{
     identity::Identity,
     network::{Signal, SignalId, ready},
@@ -46,6 +50,7 @@ fn forward(
     session: &Arc<Session>,
     stop: SignalId,
     verified: &mpsc::Receiver<Result<()>>,
+    protection: &mut ConnectedPolicy<'_>,
 ) -> Result<()> {
     let read = session.get_read_wait_event()?.0 as SignalId;
     let mut frame = [0u8; 1282];
@@ -60,7 +65,7 @@ fn forward(
         } else {
             tunnel.timeout()
         };
-        let events = ready(&[stop, tunnel.fd(), read], wait)?;
+        let events = ready(&[stop, tunnel.fd(), read], protection.refresh(wait)?)?;
         if events[0] {
             return Ok(());
         }
@@ -99,7 +104,7 @@ fn forward(
     }
 }
 
-fn connect(id: &Identity, stop: SignalId) -> Result<()> {
+fn connect(id: &Identity, stop: SignalId, allow_tailscale: bool) -> Result<()> {
     let mut tunnel = Tunnel::dial(id, stop)?;
     probe::verify(&mut tunnel, id, stop)?;
     let dll = env::current_exe()?.with_file_name("wintun.dll");
@@ -112,7 +117,8 @@ fn connect(id: &Identity, stop: SignalId) -> Result<()> {
     )?;
     let session = Arc::new(adapter.start_session(0x400000)?);
     let index = adapter.get_adapter_index()?.to_string();
-    let _guard = Policy::connected(unsafe { adapter.get_luid().Value }, id)?;
+    let mut protection =
+        ConnectedPolicy::new(unsafe { adapter.get_luid().Value }, id, allow_tailscale)?;
     script(
         "Configure.ps1",
         &[index.clone(), id.ipv4.to_string(), id.ipv6.to_string()],
@@ -121,7 +127,7 @@ fn connect(id: &Identity, stop: SignalId) -> Result<()> {
     thread::spawn(move || {
         let _ = sender.send(script("Verify.ps1", &[index]));
     });
-    forward(&mut tunnel, &session, stop, &receiver)
+    forward(&mut tunnel, &session, stop, &receiver, &mut protection)
 }
 
 pub fn run(stop: &Signal) -> Result<()> {
@@ -133,10 +139,12 @@ pub fn run(stop: &Signal) -> Result<()> {
         let attempt = || -> Result<()> {
             let id = enrollment::load()?;
             id.validate()?;
-            if settings()?.get_value::<u32, _>("KillSwitch").unwrap_or(0) != 0 {
+            let prefs = settings()?;
+            if prefs.get_value::<u32, _>("KillSwitch").unwrap_or(0) != 0 {
                 Policy::durable(Some(&id))?;
             }
-            connect(&id, stop.id())
+            let allow_tailscale = prefs.get_value::<u32, _>("AllowTailscale").unwrap_or(0) == 1;
+            connect(&id, stop.id(), allow_tailscale)
         };
         match attempt() {
             Ok(()) => return Ok(()),
